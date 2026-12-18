@@ -1,6 +1,6 @@
 # GPU benchmarks for HiPerGator
 
-Compare PyTorch eager execution with custom Triton kernels using identical synthetic FP32 inputs. This checkout contains both kernels, so it does not need another GitHub repository. No data downloads, remote logging, automatic job submissions or model checkpoints.
+Compare PyTorch eager execution with custom Triton kernels using identical synthetic FP32 inputs. This checkout contains both kernels, so it does not need another GitHub repository. Completed jobs automatically publish their two reports to the [private results branch](https://github.com/ishaan1234/gpu-benchmarks/tree/results). No datasets or model checkpoints are needed.
 
 ## First run
 
@@ -32,6 +32,26 @@ sbatch --gpus=2 run.sbatch nccl             # two GPUs on one node
 
 Use an eligible partition only if your allocation supports it. The CUDA kernels are JIT compiled for the allocated GPU. A missing CUDA device or interpreter mode fails the GPU runner. There is no CPU fallback for reported GPU timings.
 
+## Automatic GitHub uploads
+
+Standard `sbatch run.sbatch` commands submit and return. The job then uploads after successful completion, including quick, check-only and NCCL jobs. This requires GitHub network access and noninteractive Git write access from the compute node. Only `results.json` and `results.csv` are committed, under `runs/JOB_ID/` on the separate results branch. Reports include the job ID, code commit, GPU model, software versions, options and measurements. Logs stay local. Do not put tokens or private keys in the scripts.
+
+If GitHub credentials or internet access are only available on the login node, submit **instead** using one of these commands and keep the shell open. This disables the compute-node upload, waits for Slurm and uploads from the calling shell.
+
+```bash
+bash submit.sh --quick
+bash submit.sh
+bash submit.sh nccl
+```
+
+If a push fails, the benchmark's local files are preserved. Retry even after disconnecting, without another GPU allocation. Use the original job ID.
+
+```bash
+.venv/bin/python upload.py 123456
+```
+
+Identical retries do not duplicate commits. Conflicting job IDs are rejected. Concurrent jobs retry without force-pushing. The uploader uses a temporary Git index and publishes only to ishaan1234/gpu-benchmarks. A private origin using an SSH host alias or a URL containing credentials is rejected. To keep a run entirely local, use `GPU_AUTOUPLOAD=0 sbatch run.sbatch`.
+
 ## Results
 
 Replace 123456 with the job ID printed by sbatch.
@@ -43,7 +63,7 @@ sacct -j "$job" --format=JobID,State,ExitCode,Elapsed
 cat "results/$job/results.csv"
 ```
 
-Share the JSON file for detailed analysis. The log includes GPU and driver details. JSON is saved after each case. Only successful runs have `complete: true` and a CSV. A failed correctness assertion stops that job. Results and the virtual environment are ignored by Git. For a failed run, inspect the log before resubmitting. Use `scancel "$job"` to stop a pending or running job.
+The log includes GPU and driver details and the archive URL on successful upload from the compute node. JSON is saved after each case. Only successful runs have `complete: true` and a CSV. A failed correctness assertion stops that job. Results and the virtual environment are ignored on main. For a failed run, inspect the log before resubmitting. Use `scancel "$job"` to stop a pending or running job.
 
 ### Single GPU
 

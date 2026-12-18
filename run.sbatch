@@ -20,6 +20,13 @@ mkdir -p "$CUDA_CACHE_PATH" results
 out="results/$SLURM_JOB_ID"
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 if [[ "${1:-}" == "nccl" ]]; then
-    exec .venv/bin/python -m torch.distributed.run --standalone --nnodes=1 --nproc-per-node=2 exchange.py --output "$out"
+    .venv/bin/python -m torch.distributed.run --standalone --nnodes=1 --nproc-per-node=2 exchange.py --output "$out"
+else
+    .venv/bin/python -u bench.py --output "$out" "$@"
 fi
-exec .venv/bin/python -u bench.py --output "$out" "$@"
+if [[ "${GPU_AUTOUPLOAD:-1}" == 1 ]]; then
+    .venv/bin/python upload.py "$SLURM_JOB_ID" || {
+        echo "Job succeeded, but automatic upload failed. Results are still in $out." >&2
+        echo "Retry from the login node: .venv/bin/python upload.py $SLURM_JOB_ID" >&2
+    }
+fi
