@@ -1,0 +1,86 @@
+"""Two-rank FP32 comparison including mask union, packing and reconstruction."""
+import argparse
+import os
+from statistics import median
+from time import perf_counter
+
+import torch
+import torch.distributed as dist
+from report import configure, Report
+
+
+def exchange(x, compressed):
+    # Preserve the original input for repeated trials on both paths.
+    result = x.clone()
+    control = 0
+    if compressed:
+        mask = result.view(torch.int32).ne(0).any(1).to(torch.uint8)
+        dist.all_reduce(mask,op=dist.ReduceOp.MAX)
+        control = mask.numel()
+        idx = mask.nonzero().flatten()
+        if idx.numel()==0:
+            return result,control
+        if idx.numel()*result.size(1)*4+control < result.numel()*4*.9:
+            active = result.index_select(0,idx)
+            active.div_(dist.get_world_size())
+            dist.all_reduce(active)
+            result.index_copy_(0,idx,active)
+            return result,control+active.numel()*4
+    result.div_(dist.get_world_size())
+    dist.all_reduce(result)
+    return result,control+result.numel()*4
+
+
+def measure(x, use_mask):
+    dist.barrier()
+    torch.cuda.synchronize()
+    start = perf_counter()
+    for _ in range(5):
+        exchange(x,use_mask)
+    torch.cuda.synchronize()
+    elapsed = torch.tensor([(perf_counter()-start)*200],device=x.device,dtype=torch.float64)
+    dist.all_reduce(elapsed,op=dist.ReduceOp.MAX)
+    return elapsed.item()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output",required=True)
+    args = parser.parse_args()
+    local = int(os.environ["LOCAL_RANK"])
+    if torch.cuda.device_count()<2 or int(os.environ["WORLD_SIZE"])!=2:
+        raise RuntimeError("Request two GPUs on one node")
+    torch.cuda.set_device(local)
+    configure()
+    dist.init_process_group("nccl")
+    try:
+        if local==0:
+            report = Report(args.output,args)
+        for percent in (1,10,50,100):
+            torch.manual_seed(242+local)
+            x = torch.randn(65536,64,device="cuda",dtype=torch.float32)
+            x[torch.rand(x.size(0),device=x.device) >= percent/100] = 0
+            ref,raw = exchange(x,False)
+            got,packed = exchange(x,True)
+            torch.testing.assert_close(got,ref,rtol=0,atol=0)
+            for _ in range(3):
+                exchange(x,False)
+                exchange(x,True)
+            times = [[],[]]
+            for i in range(10):
+                for j in ((0,1) if i%2 else (1,0)):
+                    times[j].append(measure(x,bool(j)))
+            a,b = map(median,times)
+            if local==0:
+                report.add(dict(active_percent_per_rank=percent,stock_ms=a,masked_ms=b,
+                                speedup=a/b,raw_collective_bytes=raw,
+                                masked_collective_bytes=packed,stock_samples_ms=times[0],
+                                masked_samples_ms=times[1]))
+        if local==0:
+            report.finish()
+    finally:
+        dist.destroy_process_group()
+
+
+if __name__=="__main__":
+    main()

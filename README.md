@@ -1,0 +1,66 @@
+# GPU benchmarks for HiPerGator
+
+Compare PyTorch eager execution with custom Triton kernels using identical synthetic FP32 inputs. This checkout contains both kernels, so it does not need another GitHub repository. No data downloads, remote logging, automatic job submissions or model checkpoints.
+
+## First run
+
+Use a login shell with GitHub SSH access to this private repository. Choose a writable directory on Blue storage with room for the CUDA wheels and their cache. Substitute your Blue group in the first line.
+
+```bash
+cd /blue/YOUR_GROUP/$USER
+git clone git@github.com:ishaan1234/gpu-benchmarks.git
+cd gpu-benchmarks
+module load conda
+bash setup.sh
+sbatch run.sbatch --quick
+squeue -u "$USER"
+```
+
+For HTTPS with an existing Git credential helper, clone https://github.com/ishaan1234/gpu-benchmarks.git instead. Never embed a token in a command. Setup installs PyTorch 2.8.0 with CUDA 12.8, Triton 3.4 and NumPy in a local virtual environment. Use a shell with package download access. The job runs from the checkout and uses the existing environment without network access.
+
+The script requests one GPU, four CPU cores, 16 GB of host RAM, and at most 15 minutes. It uses your default Slurm account. When required, add `--account=ACCOUNT --qos=QOS` before the script name, using your allocation's actual values. No partition is required for standard L4 requests per [UF GPU access](https://docs.rc.ufl.edu/scheduler/gpu_access/). See also [scheduling](https://docs.rc.ufl.edu/quickstart/scheduling/) and [uv at UF](https://docs.rc.ufl.edu/software/uv/).
+
+## Other jobs
+
+Submit only the jobs you want. Each line below is a separate allocation.
+
+```bash
+sbatch run.sbatch --check-only              # GPU correctness on all shapes
+sbatch run.sbatch                           # full single-GPU sweep
+sbatch --gpus=2 run.sbatch nccl             # two GPUs on one node
+```
+
+Use an eligible partition only if your allocation supports it. The CUDA kernels are JIT compiled for the allocated GPU. A missing CUDA device or interpreter mode fails the GPU runner. There is no CPU fallback for reported GPU timings.
+
+## Results
+
+Replace 123456 with the job ID printed by sbatch.
+
+```bash
+job=123456
+tail -n 30 "gpu-$job.out"
+sacct -j "$job" --format=JobID,State,ExitCode,Elapsed
+cat "results/$job/results.csv"
+```
+
+Share the JSON file for detailed analysis. The log includes GPU and driver details. JSON is saved after each case. Only successful runs have `complete: true` and a CSV. A failed correctness assertion stops that job. Results and the virtual environment are ignored by Git. For a failed run, inspect the log before resubmitting. Use `scancel "$job"` to stop a pending or running job.
+
+### Single GPU
+
+* Residual addition plus RMSNorm, SwiGLU using a packed last dimension, and a feed-forward block with both operations and two linear projections. Both paths use PyTorch for the linear projections.
+* Compares inference outputs, training outputs, input gradients and parameter gradients before timing, using absolute tolerance 3e-5 and relative tolerance 2e-4. No quantization or TF32. Compare paired results on the same GPU.
+* Five warmups per implementation. Alternating order with CUDA events, medians of 20 samples with ten calls each. Quick mode runs one smaller shape per case and six samples of three calls. Peak bytes measure extra live allocations tracked by PyTorch above the starting allocation. First compilation, optimizer updates and data loading are outside timing.
+* Speedup is stock milliseconds divided by candidate milliseconds. Values below one favor stock. Microbenchmarks cannot establish end-to-end training speed or accuracy.
+
+### Two GPUs
+
+Runs one process per GPU using torchrun and NCCL. The baseline divides and all-reduces the whole FP32 buffer. The candidate first unions byte masks for 64-element blocks and packs only blocks with nonzero bits on at least one rank. It reverts to a full reduction when savings are insufficient. Random activity is independent per rank. Includes a clone on both paths, mask communication, synchronization, indexing and reconstruction. Each sample reports the slower rank's wall time averaged across five calls. Collective byte counts are per-rank inputs, excluding network framing and replication. This measures synthetic communication without a model or backward overlap.
+
+### Local validation without scheduling GPUs
+
+```bash
+.venv/bin/python validate.py
+.venv/bin/python check_exchange.py
+```
+
+These use Triton's CPU interpreter and two local Gloo ranks to check math and collective order. They do not validate CUDA hardware or NCCL.
