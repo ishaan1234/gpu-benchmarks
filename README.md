@@ -34,6 +34,10 @@ Use an eligible partition only if your allocation supports it. The CUDA kernels 
 
 ## Automatic GitHub uploads
 
+For first-time authentication on the login node, run `bash login.sh`. To recover an existing job in the same step, run `bash login.sh 123456` with your actual job ID. No job is resubmitted. The helper installs a checksum-verified GitHub CLI in your user directory on Linux x86-64 if missing, uses browser authentication when needed, checks repository write permission and runs a dry-run push. It records a preference for GitHub CLI authentication in this checkout's local Git configuration. To return to the original Git credentials run `git config --local --unset gpuBenchmarks.useGh`.
+
+Keep the device code private. [GitHub CLI authentication](https://cli.github.com/manual/gh_auth_login) can store a token in a local file when a system credential store is unavailable. Use your own private account on the cluster. The login-shell wrapper checks upload access before requesting GPUs. Direct sbatch jobs cannot prompt for login.
+
 Standard `sbatch run.sbatch` commands submit and return. The job then uploads after successful completion, including quick, check-only and NCCL jobs. This requires GitHub network access and noninteractive Git write access from the compute node. Only `results.json` and `results.csv` are committed, under `runs/JOB_ID/` on the separate results branch. Reports include the job ID, code commit, GPU model, software versions, options and measurements. Logs stay local. Do not put tokens or private keys in the scripts.
 
 If GitHub credentials or internet access are only available on the login node, submit **instead** using one of these commands and keep the shell open. This disables the compute-node upload, waits for Slurm and uploads from the calling shell.
