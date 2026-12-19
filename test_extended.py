@@ -51,6 +51,30 @@ class TestExtended(unittest.TestCase):
                                     "upload.py 1234","upload.py --check",
                                     "--parsable --wait --gpus=2 run.sbatch nccl","upload.py 1234"])
 
+    def test_failed_wait(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"submit.sh").write_bytes(Path("submit.sh").read_bytes())
+            (root/".venv/bin").mkdir(parents=True)
+            for name,body in [(".venv/bin/python",'echo "$@" >> calls'),
+                              ("sbatch","echo '1234;cluster'; exit 7"),
+                              ("sacct","echo FAILED")]:
+                path = root/name
+                path.write_text("#!/bin/bash\n"+body+"\n")
+                path.chmod(0o700)
+            (root/"gpu-1234.out").write_text("NCCL startup failed\n")
+            def run(*args):
+                return subprocess.run(["/bin/bash","submit.sh",*args],cwd=root,
+                                      env={**os.environ,"PATH":tmp+":/usr/bin:/bin"},
+                                      capture_output=True,text=True)
+            result = run("nccl")
+            self.assertEqual(result.returncode,7)
+            self.assertIn("NCCL startup failed",result.stderr)
+            self.assertIn("FAILED",result.stderr)
+            self.assertIn("NCCL startup failed",run("diagnose","1234","2345").stdout)
+            self.assertEqual(run("diagnose","../bad").returncode,2)
+            self.assertEqual((root/"calls").read_text().splitlines(),["upload.py --check"])
+
 
 if __name__=="__main__":
     unittest.main()

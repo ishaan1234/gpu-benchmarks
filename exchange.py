@@ -1,11 +1,14 @@
 """Two-rank FP32 comparison including mask union, packing and reconstruction."""
 import argparse
-import os
+from datetime import timedelta
+from pathlib import Path
+import tempfile
 from statistics import median
 from time import perf_counter
 
 import torch
 import torch.distributed as dist
+import torch.multiprocessing as mp
 from report import configure, Report
 
 
@@ -47,20 +50,40 @@ def measure(x, use_mask):
     return elapsed.item()
 
 
+def launch_pair(worker, *args):
+    # Single node only. Both subprocesses share a fresh, private store path.
+    with tempfile.TemporaryDirectory(prefix="gpu-pair-") as tmp:
+        url = (Path(tmp).resolve()/"store").as_uri()
+        mp.spawn(worker,args=(url,*args),nprocs=2,join=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output",required=True)
     args = parser.parse_args()
-    local = int(os.environ["LOCAL_RANK"])
-    if torch.cuda.device_count()<2 or int(os.environ["WORLD_SIZE"])!=2:
-        raise RuntimeError("Request two GPUs on one node")
+    count = torch.cuda.device_count()
+    print(f"PyTorch {torch.__version__}, visible GPUs={count}, NCCL available={dist.is_nccl_available()}",flush=True)
+    if count<2 or not dist.is_nccl_available():
+        raise RuntimeError("Need two visible GPUs and NCCL-enabled PyTorch on one node")
+    launch_pair(worker,args)
+
+
+def worker(local,url,args):
     torch.cuda.set_device(local)
     configure()
-    dist.init_process_group("nccl")
+    print(f"Rank {local} initializing NCCL on {torch.cuda.get_device_name(local)}",flush=True)
+    dist.init_process_group("nccl",init_method=url,rank=local,world_size=2,
+                            timeout=timedelta(minutes=3))
     try:
+        probe = torch.tensor([local+1],device="cuda")
+        dist.all_reduce(probe)
+        if probe.item()!=3:
+            raise RuntimeError("NCCL startup sum failed")
+        print(f"Rank {local} passed NCCL startup",flush=True)
         if local==0:
             report = Report(args.output,args)
         for percent in (1,10,50,100):
+            print(f"Rank {local} checking {percent}% activity",flush=True)
             torch.manual_seed(242+local)
             x = torch.randn(65536,64,device="cuda",dtype=torch.float32)
             x[torch.rand(x.size(0),device=x.device) >= percent/100] = 0

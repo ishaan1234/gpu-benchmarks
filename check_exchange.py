@@ -1,12 +1,9 @@
 """Verify collective order and sparse fallback with two CPU Gloo processes."""
 import os
 os.environ["TRITON_INTERPRET"]="1"
-from pathlib import Path
-import tempfile
 import torch
 import torch.distributed as dist
-import torch.multiprocessing as mp
-from exchange import exchange
+from exchange import exchange, launch_pair
 
 
 def worker(rank, url):
@@ -27,6 +24,5 @@ def worker(rank, url):
 
 
 if __name__=="__main__":
-    with tempfile.TemporaryDirectory() as tmp:
-        mp.spawn(worker,args=((Path(tmp)/"store").as_uri(),),nprocs=2)
+    launch_pair(worker)
     print("Two-rank checks passed")

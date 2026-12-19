@@ -20,7 +20,8 @@ mkdir -p "$CUDA_CACHE_PATH" results
 out="results/$SLURM_JOB_ID"
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 if [[ "${1:-}" == "nccl" ]]; then
-    .venv/bin/python -m torch.distributed.run --standalone --nnodes=1 --nproc-per-node=2 exchange.py --output "$out"
+    export PYTHONUNBUFFERED=1 NCCL_DEBUG="${NCCL_DEBUG:-WARN}"
+    .venv/bin/python exchange.py --output "$out"
 else
     .venv/bin/python -u bench.py --output "$out" "$@"
 fi
