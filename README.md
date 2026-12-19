@@ -44,7 +44,7 @@ Submit only the jobs you want. Each line below is a separate allocation.
 ```bash
 sbatch run.sbatch --check-only              # GPU correctness on all shapes
 sbatch run.sbatch                           # full single-GPU sweep
-sbatch --gpus=2 run.sbatch nccl             # two GPUs on one node
+sbatch nccl.sbatch                         # two GPUs on one node
 ```
 
 Use an eligible partition only if your allocation supports it. The CUDA kernels are JIT compiled for the allocated GPU. A missing CUDA device or interpreter mode fails the GPU runner. There is no CPU fallback for reported GPU timings.

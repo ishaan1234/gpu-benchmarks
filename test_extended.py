@@ -47,9 +47,17 @@ class TestExtended(unittest.TestCase):
             subprocess.run(["/bin/bash","submit.sh","all"],cwd=root,check=True,
                            env={**os.environ,"PATH":tmp})
             calls=(root/"calls").read_text().splitlines()
-            self.assertEqual(calls,["upload.py --check","--parsable --wait --gpus=1 run.sbatch --extended",
+            self.assertEqual(calls,["upload.py --check","--parsable --wait run.sbatch --extended",
                                     "upload.py 1234","upload.py --check",
-                                    "--parsable --wait --gpus=2 run.sbatch nccl","upload.py 1234"])
+                                    "--parsable --wait nccl.sbatch","upload.py 1234"])
+
+    def test_allocation(self):
+        for script, count in [("run.sbatch",1),("nccl.sbatch",2)]:
+            header = Path(script).read_text().split("set -euo pipefail")[0].splitlines()
+            self.assertEqual([line for line in header if "--gpus" in line or "--gres" in line],
+                             [f"#SBATCH --gpus={count}"])
+            self.assertIn("#SBATCH --nodes=1",header)
+        self.assertIn("exec bash run.sbatch nccl",Path("nccl.sbatch").read_text())
 
     def test_failed_wait(self):
         with tempfile.TemporaryDirectory() as tmp:
