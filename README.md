@@ -20,6 +20,22 @@ For HTTPS with an existing Git credential helper, clone https://github.com/ishaa
 
 The script requests one GPU, four CPU cores, 16 GB of host RAM, and at most 15 minutes. It uses your default Slurm account. When required, add `--account=ACCOUNT --qos=QOS` before the script name, using your allocation's actual values. No partition is required for standard L4 requests per [UF GPU access](https://docs.rc.ufl.edu/scheduler/gpu_access/). See also [scheduling](https://docs.rc.ufl.edu/quickstart/scheduling/) and [uv at UF](https://docs.rc.ufl.edu/software/uv/).
 
+## Run both suites after setup
+
+From the login shell in this checkout, keep the shell connected while running
+
+```bash
+git pull --ff-only && bash submit.sh all
+```
+
+The wrapper checks GitHub push access, waits for the single-GPU extended job and uploads its reports. After success it submits the two-GPU NCCL exchange on one node and uploads that job separately. Each job has a 15-minute limit, plus queue time. Run just the second job with `bash submit.sh nccl`.
+
+Use `bash submit.sh --extended --quick` for a smaller run or `bash submit.sh --extended --check-only` for correctness without timing. The extended suite compares synthetic inference and forward/backward passes. It does not measure training convergence.
+
+* `forced` runs the custom kernels. Graph rows capture both implementations and report each one's eager time divided by replay time. Graph memory figures are omitted because allocations persist across replays.
+* `auto` selects RMSNorm and SwiGLU independently by L4 shape and phase. Unprofiled cases use stock PyTorch. The `kernels` column records the choice.
+* The standalone `gemm` case includes uneven dimensions. The MLP `gemm` variant adds custom FP32 matrix multiplication to both linear layers. Compare against the eager forced MLP to isolate its contribution.
+
 ## Other jobs
 
 Submit only the jobs you want. Each line below is a separate allocation.
