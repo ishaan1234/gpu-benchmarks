@@ -18,7 +18,7 @@ if command -v scontrol >/dev/null; then
     if [[ $details =~ AllocTRES=([^[:space:]]+) ]]; then
         allocated=${BASH_REMATCH[1]}
         if [[ $allocated =~ (^|,)gres/gpu=([0-9]+)(,|$) ]] && (( BASH_REMATCH[2] < 2 )); then
-            echo "Job $SLURM_JOB_ID received fewer than two GPUs. Save ReqTRES and AllocTRES for HiPerGator support." >&2
+            echo "Job $SLURM_JOB_ID received fewer than two GPUs. Save ReqTRES and AllocTRES for your Slurm cluster support team." >&2
             exit 2
         fi
     fi

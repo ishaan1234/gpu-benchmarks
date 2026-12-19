@@ -1,16 +1,16 @@
-# GPU benchmarks for HiPerGator
+# GPU benchmarks for Slurm clusters
 
-Compare PyTorch eager execution with custom Triton kernels using identical synthetic FP32 inputs. This checkout contains both kernels, so it does not need another GitHub repository. Completed jobs automatically publish their two reports to the [private results branch](https://github.com/ishaan1234/gpu-benchmarks/tree/results). No datasets or model checkpoints are needed.
+Compare PyTorch eager execution with custom Triton kernels using identical synthetic FP32 inputs. This checkout contains both kernels, so it does not need another GitHub repository. Completed jobs automatically publish their two reports to the [results branch](https://github.com/ishaan1234/gpu-benchmarks/tree/results). No datasets or model checkpoints are needed.
 
 ## First run
 
-Use a login shell with GitHub SSH access to this private repository. Choose a writable directory on Blue storage with room for the CUDA wheels and their cache. Substitute your Blue group in the first line.
+Use a login shell with GitHub SSH access. Choose a writable directory on shared storage with room for the CUDA wheels and their cache. Automatic uploads require write access and publish reports publicly.
 
 ```bash
-cd /blue/YOUR_GROUP/$USER
+cd /path/to/shared/workspace
 git clone git@github.com:ishaan1234/gpu-benchmarks.git
 cd gpu-benchmarks
-module load conda
+# Load Python or uv using your cluster’s module system if needed.
 bash setup.sh
 sbatch run.sbatch --quick
 squeue -u "$USER"
@@ -18,7 +18,7 @@ squeue -u "$USER"
 
 For HTTPS with an existing Git credential helper, clone https://github.com/ishaan1234/gpu-benchmarks.git instead. Never embed a token in a command. Setup installs PyTorch 2.8.0 with CUDA 12.8, Triton 3.4 and NumPy in a local virtual environment. Use a shell with package download access. The job runs from the checkout and uses the existing environment without network access.
 
-The script requests one GPU, four CPU cores, 16 GB of host RAM, and at most 15 minutes. It uses your default Slurm account. When required, add `--account=ACCOUNT --qos=QOS` before the script name, using your allocation's actual values. No partition is required for standard L4 requests per [UF GPU access](https://docs.rc.ufl.edu/scheduler/gpu_access/). See also [scheduling](https://docs.rc.ufl.edu/quickstart/scheduling/) and [uv at UF](https://docs.rc.ufl.edu/software/uv/).
+The script requests one GPU, four CPU cores, 16 GB of host RAM, and at most 15 minutes. It uses your default Slurm account. When required, add `--account=ACCOUNT --qos=QOS` before the script name, using your allocation's actual values. Check your Slurm cluster documentation for partition names, GPU types and resource limits.
 
 ## Run both suites after setup
 
