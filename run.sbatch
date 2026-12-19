@@ -19,7 +19,11 @@ export CUDA_CACHE_PATH="$TRITON_CACHE_DIR/cuda"
 mkdir -p "$CUDA_CACHE_PATH" results
 out="results/$SLURM_JOB_ID"
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
-if [[ "${1:-}" == "nccl" ]]; then
+if [[ "${1:-}" == "samples" ]]; then
+    export PYTHONPATH="$PWD/.cache/sample-python"
+    export LD_LIBRARY_PATH="$PWD/.venv/lib/python3.11/site-packages/nvidia/cuda_nvrtc/lib:${LD_LIBRARY_PATH:-}"
+    .venv/bin/python -u cuda_compare.py --output "$out"
+elif [[ "${1:-}" == "nccl" ]]; then
     export PYTHONUNBUFFERED=1 NCCL_DEBUG="${NCCL_DEBUG:-WARN}"
     .venv/bin/python exchange.py --output "$out"
 else

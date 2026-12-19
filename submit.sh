@@ -33,6 +33,11 @@ if [[ "${1:-}" == "all" ]]; then
     exit 0
 fi
 case "${1:-}" in
+    samples)
+        [[ $# == 1 ]] || { echo "Usage: bash submit.sh samples"; exit 2; }
+        batch=run.sbatch
+        bash prepare_samples.sh
+        ;;
     nccl)
         [[ $# == 1 ]] || { echo "Usage: bash submit.sh nccl"; exit 2; }
         batch=nccl.sbatch

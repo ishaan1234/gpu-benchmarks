@@ -39,6 +39,20 @@ Use `bash submit.sh --extended --quick` for a smaller run or `bash submit.sh --e
 
 ## Other jobs
 
+Run `bash submit.sh samples` for one GPU. This fetches pinned NVIDIA CUDA Samples
+sources and two proposed changes on the login node, then compiles for SM75
+and SM89 before submission. It installs CUDA Python bindings in a separate
+cache. The job compiles again for the allocated GPU. Check the report's
+GPU name before attributing any results to a T4 or L4.
+
+The reduction comparison checks odd and non-power-of-two blocks, then times
+all reduction stages for conventional block sizes. Histogram rows compare
+warp aggregation against both global and shared-memory atomics. Each timing
+has 18 samples of 20 launches or launch sequences in rotating order.
+Histogram timings include clearing the bins. Timings exclude compilation,
+allocation, verification and data generation. The harness launches extracted
+CUDA kernels through the driver and does not run the full Python sample apps.
+
 Submit only the jobs you want. Each line below is a separate allocation.
 
 ```bash
