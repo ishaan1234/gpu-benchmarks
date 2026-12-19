@@ -68,12 +68,29 @@ class TestExtended(unittest.TestCase):
                                     "--parsable --wait nccl.sbatch","upload.py 1234"])
 
     def test_allocation(self):
-        for script, count in [("run.sbatch",1),("nccl.sbatch",2)]:
+        for script, request in [("run.sbatch","--gpus=1"),("nccl.sbatch","--gres=gpu:2")]:
             header = Path(script).read_text().split("set -euo pipefail")[0].splitlines()
             self.assertEqual([line for line in header if "--gpus" in line or "--gres" in line],
-                             [f"#SBATCH --gpus={count}"])
+                             [f"#SBATCH {request}"])
             self.assertIn("#SBATCH --nodes=1",header)
         self.assertIn("exec bash run.sbatch nccl",Path("nccl.sbatch").read_text())
+
+    def test_nccl_grant(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"run.sbatch").write_text('echo "launched $1"\n')
+            control = root/"scontrol"
+            control.write_text('#!/bin/bash\necho "ReqTRES=cpu=4,gres/gpu=2"\n'
+                               'echo "AllocTRES=cpu=4,gres/gpu=$GRANT,gres/gpu:l4=$GRANT"\n')
+            control.chmod(0o700)
+            for count in ("1","2"):
+                env = dict(os.environ,PATH=tmp+":/usr/bin:/bin",GRANT=count,
+                           SLURM_SUBMIT_DIR=tmp,SLURM_JOB_ID="55982806",
+                           SLURM_JOB_GPUS="2" if count=="1" else "2,3")
+                result = subprocess.run(["/bin/bash","nccl.sbatch"],env=env,
+                                        capture_output=True,text=True)
+                self.assertEqual(result.returncode,2 if count=="1" else 0)
+                self.assertEqual("launched nccl" in result.stdout,count=="2")
 
     def test_failed_wait(self):
         with tempfile.TemporaryDirectory() as tmp:
