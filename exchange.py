@@ -10,9 +10,17 @@ import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 from report import configure, Report
+from training import adaptive, training_case
+from kernels.dense_exchange import dense_average
+from kernels.distributed import GradientExchange
 
 
 def exchange(x, compressed):
+    if compressed=="dense":
+        return dense_average(x)
+    policy = compressed if isinstance(compressed,GradientExchange) else None
+    if policy is not None:
+        compressed = False if policy.bypass(0) else "fused"
     # Preserve the original input for repeated trials on both paths.
     result = x.clone()
     control = 0
@@ -27,7 +35,10 @@ def exchange(x, compressed):
         idx = mask.nonzero().flatten()
         if idx.numel()==0:
             return result,control
-        if idx.numel()*result.size(1)*4+control < result.numel()*4*.9:
+        packed = idx.numel()*result.size(1)*4+control
+        raw = result.numel()*4
+        should_pack = policy.pack(0,packed,raw) if policy is not None else packed < raw*.9
+        if should_pack:
             active = result.index_select(0,idx)
             active.div_(dist.get_world_size())
             dist.all_reduce(active)
@@ -42,12 +53,15 @@ def measure(x, use_mask):
     dist.barrier()
     torch.cuda.synchronize()
     start = perf_counter()
+    total = 0
     for _ in range(5):
-        exchange(x,use_mask)
+        output,size = exchange(x,use_mask)
+        del output
+        total += size
     torch.cuda.synchronize()
     elapsed = torch.tensor([(perf_counter()-start)*200],device=x.device,dtype=torch.float64)
     dist.all_reduce(elapsed,op=dist.ReduceOp.MAX)
-    return elapsed.item()
+    return elapsed.item(),total
 
 
 def launch_pair(worker, *args):
@@ -94,24 +108,49 @@ def worker(local,url,args):
             torch.testing.assert_close(fused,ref,rtol=0,atol=0)
             if fused_bytes != packed:
                 raise RuntimeError("Fused mask changed collective size")
-            modes = (False,True,"fused")
+            policy = adaptive()
+            modes = [False,True,"fused",policy]
+            if percent==100:
+                modes.append("dense")
+            for mode in modes[3:]:
+                candidate,_ = exchange(x,mode)
+                torch.testing.assert_close(candidate,ref,rtol=0,atol=0)
             for _ in range(3):
                 for mode in modes:
                     exchange(x,mode)
-            times = [[],[],[]]
-            for i in range(12):
+            before = policy.stats.bypassed
+            times = [[] for _ in modes]
+            sizes = [0]*len(modes)
+            rounds = 4*len(modes)
+            for i in range(rounds):
                 # Balance each mode's position and predecessor across ranks.
-                order = (0,1,2) if i%2 else (2,1,0)
-                start = i%3
+                order = list(range(len(modes)))
+                if i%2:
+                    order.reverse()
+                start = (i//2)%len(modes)
                 for j in order[start:]+order[:start]:
-                    times[j].append(measure(x,modes[j]))
-            a,b,c = map(median,times)
+                    elapsed,size = measure(x,modes[j])
+                    times[j].append(elapsed)
+                    sizes[j] += size
+            a,b,c,d = map(median,times[:4])
+            dense = median(times[4]) if percent==100 else None
             if local==0:
-                report.add(dict(active_percent_per_rank=percent,stock_ms=a,masked_ms=b,
+                report.add(dict(case="exchange",active_percent_per_rank=percent,stock_ms=a,masked_ms=b,
+                                adaptive_ms=d,adaptive_speedup=a/d,adaptive_samples_ms=times[3],
+                                adaptive_total_speedup=sum(times[0])/sum(times[3]),
+                                bypassed=policy.stats.bypassed-before,steps=5*rounds,
+                                adaptive_bytes=sizes[3]/(5*rounds),
+                                dense_ms=dense,dense_speedup=a/dense if dense else None,
+                                dense_bytes=sizes[4]/(5*rounds) if dense else None,
+                                dense_samples_ms=times[4] if dense else None,
                                 fused_ms=c,fused_speedup=a/c,mask_gain=b/c,
                                 speedup=a/b,raw_collective_bytes=raw,
                                 masked_collective_bytes=packed,stock_samples_ms=times[0],
                                 masked_samples_ms=times[1],fused_samples_ms=times[2]))
+        for sparse in (True,False):
+            row = training_case(torch.device("cuda",local),sparse)
+            if local==0:
+                report.add(row)
         if local==0:
             report.finish()
     finally:

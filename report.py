@@ -44,7 +44,8 @@ class Report:
     def finish(self):
         rows = self.data["rows"]
         with (self.folder/"results.csv").open("w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+            fields = list(dict.fromkeys(key for row in rows for key in row))
+            writer = csv.DictWriter(f, fieldnames=fields)
             writer.writeheader()
             writer.writerows(rows)
         self.data["complete"] = True

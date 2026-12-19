@@ -1,5 +1,6 @@
 """CPU validation of selection rules and the Slurm wrapper."""
 import json
+import csv
 import os
 from pathlib import Path
 import subprocess
@@ -9,9 +10,24 @@ from unittest.mock import patch
 
 from bench import selected
 from kernels.gpu import l4_choice
+from report import Report
 
 
 class TestExtended(unittest.TestCase):
+    def test_mixed_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Report.__new__(Report)
+            report.folder = Path(tmp)
+            report.data = dict(complete=False,rows=[
+                dict(case="exchange",dense_bytes=99),
+                dict(case="linear_sgd",steps=24)])
+            report.finish()
+            with (Path(tmp)/"results.csv").open() as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(rows[1]["steps"],"24")
+            self.assertEqual(rows[0]["dense_bytes"],"99")
+            self.assertTrue(json.loads((Path(tmp)/"results.json").read_text())["complete"])
+
     def test_results(self):
         for job in ("55974391","55975663"):
             cmd = ["git","show",f"origin/results:runs/{job}/results.json"]
