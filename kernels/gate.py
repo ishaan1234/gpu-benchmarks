@@ -16,7 +16,8 @@ def _gate(G, U, Y, count, width, gs, us, BLOCK: tl.constexpr):
 
 
 @triton.jit
-def _gate_grad(G, U, DY, DG, DU, count, width, gs, us, BLOCK: tl.constexpr):
+def _gate_grad(G, U, DY, DG, DU, count, width, gs, us, BLOCK: tl.constexpr,
+               PACKED: tl.constexpr=False):
     i = tl.program_id(0)*BLOCK + tl.arange(0,BLOCK)
     mask = i < count
     row, col = i // width, i % width
@@ -24,8 +25,15 @@ def _gate_grad(G, U, DY, DG, DU, count, width, gs, us, BLOCK: tl.constexpr):
     u = tl.load(U+row*us+col,mask,0.)
     dy = tl.load(DY+i,mask,0.)
     s = tl.sigmoid(g)
-    tl.store(DG+i,dy*u*s*(1.+g*(1.-s)),mask)
-    tl.store(DU+i,dy*g*s,mask)
+    if PACKED:
+        i_out = row*(2*width)+col
+    else:
+        i_out = i
+    tl.store(DG+i_out,dy*u*s*(1.+g*(1.-s)),mask)
+    if PACKED:
+        tl.store(DG+i_out+width,dy*g*s,mask)
+    else:
+        tl.store(DU+i_out,dy*g*s,mask)
 
 
 class Gate(torch.autograd.Function):
@@ -49,3 +57,30 @@ class Gate(torch.autograd.Function):
             du = dy.new_empty(dy.shape)
             _gate_grad[ctx.grid](gate,up,dy.contiguous(),dg,du,*ctx.layout,BLOCK=256)
         return dg,du
+
+
+class PackedGate(torch.autograd.Function):
+    """Consume one contiguous projection and write its gradient in place by half."""
+    @staticmethod
+    def forward(ctx, x):
+        width = x.shape[-1]//2
+        ctx.save_for_backward(x)
+        ctx.grid = (triton.cdiv(x.numel()//2,256),)
+        ctx.layout = (x.numel()//2,width,2*width,2*width)
+        y = x.new_empty((*x.shape[:-1],width))
+        _gate[ctx.grid](x,x[...,width:],y,*ctx.layout,BLOCK=256)
+        return y
+
+    @staticmethod
+    def backward(ctx, dy):
+        x, = ctx.saved_tensors
+        width = x.size(-1)//2
+        if torch.is_grad_enabled():
+            g,u = x.chunk(2,-1)
+            s = g.sigmoid()
+            return torch.cat((dy*u*s*(1.+g*(1.-s)),dy*g*s),-1)
+        with torch.cuda.device(x.device) if x.is_cuda else nullcontext():
+            dx = torch.empty_like(x, memory_format=torch.contiguous_format)
+            _gate_grad[ctx.grid](x,x[...,width:],dy.contiguous(),dx,dx,
+                                 *ctx.layout,BLOCK=256,PACKED=True)
+        return dx

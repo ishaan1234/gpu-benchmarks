@@ -14,7 +14,11 @@ def exchange(x, compressed):
     result = x.clone()
     control = 0
     if compressed:
-        mask = result.view(torch.int32).ne(0).any(1).to(torch.uint8)
+        if compressed == "fused":
+            from kernels._triton_mask import activity_mask
+            mask = activity_mask(result,result.size(1))
+        else:
+            mask = result.view(torch.int32).ne(0).any(1).to(torch.uint8)
         dist.all_reduce(mask,op=dist.ReduceOp.MAX)
         control = mask.numel()
         idx = mask.nonzero().flatten()
@@ -63,19 +67,28 @@ def main():
             ref,raw = exchange(x,False)
             got,packed = exchange(x,True)
             torch.testing.assert_close(got,ref,rtol=0,atol=0)
+            fused, fused_bytes = exchange(x,"fused")
+            torch.testing.assert_close(fused,ref,rtol=0,atol=0)
+            if fused_bytes != packed:
+                raise RuntimeError("Fused mask changed collective size")
+            modes = (False,True,"fused")
             for _ in range(3):
-                exchange(x,False)
-                exchange(x,True)
-            times = [[],[]]
-            for i in range(10):
-                for j in ((0,1) if i%2 else (1,0)):
-                    times[j].append(measure(x,bool(j)))
-            a,b = map(median,times)
+                for mode in modes:
+                    exchange(x,mode)
+            times = [[],[],[]]
+            for i in range(12):
+                # Balance each mode's position and predecessor across ranks.
+                order = (0,1,2) if i%2 else (2,1,0)
+                start = i%3
+                for j in order[start:]+order[:start]:
+                    times[j].append(measure(x,modes[j]))
+            a,b,c = map(median,times)
             if local==0:
                 report.add(dict(active_percent_per_rank=percent,stock_ms=a,masked_ms=b,
+                                fused_ms=c,fused_speedup=a/c,mask_gain=b/c,
                                 speedup=a/b,raw_collective_bytes=raw,
                                 masked_collective_bytes=packed,stock_samples_ms=times[0],
-                                masked_samples_ms=times[1]))
+                                masked_samples_ms=times[1],fused_samples_ms=times[2]))
         if local==0:
             report.finish()
     finally:

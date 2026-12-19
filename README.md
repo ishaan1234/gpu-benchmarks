@@ -34,6 +34,7 @@ Use `bash submit.sh --extended --quick` for a smaller run or `bash submit.sh --e
 
 * `forced` runs the custom kernels. Graph rows capture both implementations and report each one's eager time divided by replay time. Graph memory figures are omitted because allocations persist across replays.
 * `auto` selects RMSNorm and SwiGLU independently by L4 shape and phase. Unprofiled cases use stock PyTorch. The `kernels` column records the choice.
+* `packed` writes both SwiGLU gradient halves into one contiguous projection gradient. Compare with `forced` for the same shape, phase and graph setting. The MLP keeps PyTorch linear layers in both variants.
 * The standalone `gemm` case includes uneven dimensions. The MLP `gemm` variant adds custom FP32 matrix multiplication to both linear layers. Compare against the eager forced MLP to isolate its contribution.
 
 ## Other jobs
@@ -94,7 +95,7 @@ The log includes GPU and driver details and the archive URL on successful upload
 
 ### Two GPUs
 
-Runs one process per GPU using torchrun and NCCL. The baseline divides and all-reduces the whole FP32 buffer. The candidate first unions byte masks for 64-element blocks and packs only blocks with nonzero bits on at least one rank. It reverts to a full reduction when savings are insufficient. Random activity is independent per rank. Includes a clone on both paths, mask communication, synchronization, indexing and reconstruction. Each sample reports the slower rank's wall time averaged across five calls. Collective byte counts are per-rank inputs, excluding network framing and replication. This measures synthetic communication without a model or backward overlap.
+Runs one process per GPU using torchrun and NCCL. The baseline divides and all-reduces the whole FP32 buffer. The candidate first unions byte masks for 64-element blocks and packs only blocks with nonzero bits on at least one rank. It reverts to a full reduction when savings are insufficient. The third path uses a single Triton mask scan. `fused_speedup` compares it with the full reduction and `mask_gain` compares it with the original sparse path. Both ratios above one mean a win for the fused path. All three paths must agree exactly before timing. Random activity is independent per rank. Includes a clone on both paths, mask communication, synchronization, indexing and reconstruction. Each sample reports the slower rank's wall time averaged across five calls. Collective byte counts are per-rank inputs, excluding network framing and replication. This measures synthetic communication without a model or backward overlap.
 
 ### Local validation without scheduling GPUs
 

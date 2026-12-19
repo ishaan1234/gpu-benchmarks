@@ -5,7 +5,7 @@ from statistics import median
 import torch
 from torch.nn import functional as F
 from kernels.norm import ResidualNorm
-from kernels.gate import Gate
+from kernels.gate import Gate, PackedGate
 from kernels.gpu import StaticReplay, use_kernel, l4_choice
 from kernels._triton_mm import Matmul
 from report import Report, configure
@@ -16,11 +16,13 @@ def case(name, rows, width, device):
         return (torch.randn(*shape, device=device, dtype=torch.float32)*scale).requires_grad_()
 
     def norm(native, x, r, w):
-        if native == "gemm" or use_kernel(native,"norm",x,r,w):
+        if native in ("gemm","packed") or use_kernel(native,"norm",x,r,w):
             return ResidualNorm.apply(x, r, w, 1e-6)
         return F.rms_norm(x+r, (width,), w, 1e-6)
 
     def gate(native, packed):
+        if native=="packed":
+            return PackedGate.apply(packed)
         a,b = packed.chunk(2,-1)
         if native == "gemm" or use_kernel(native,"gate",a,b):
             return Gate.apply(a,b)
@@ -117,6 +119,8 @@ def selected(name,rows,width,mode,phase):
             ops.append(op)
     if mode=="gemm":
         ops.append("gemm")
+    if mode=="packed":
+        ops[ops.index("gate")] = "packed_gate"
     return "+".join(ops) or "stock"
 
 
@@ -153,6 +157,8 @@ def main():
             modes = [True]
             if args.extended and name!="gemm":
                 modes.append("auto")
+                if name in ("swiglu","mlp"):
+                    modes.append("packed")
                 if name=="mlp":
                     modes.append("gemm")
             for mode in modes:
@@ -161,7 +167,7 @@ def main():
                             variant="forced" if mode is True else mode)
                 for phase,fn in (("inference",fwd),("forward_backward",train)):
                     eager = {}
-                    for graphs in ([False,True] if args.extended and mode is True else [False]):
+                    for graphs in ([False,True] if args.extended and mode in (True,"packed") else [False]):
                         run = paired(fn,mode,graphs)
                         stats = {} if args.check_only else measure(run,6 if args.quick else 20,
                                                                    3 if args.quick else 10,graphs)
